@@ -1,0 +1,653 @@
+openapi: 3.0.3
+info:
+  title: Apna Teen Patti API
+  version: 1.0.0
+  description: |
+    REST API for Apna Teen Patti game server.
+    WebSocket protocol is documented in contracts/websocket/protocol.md
+
+servers:
+  - url: http://localhost:8080
+    description: Local development
+  - url: https://api.apnateenpatti.com
+    description: Production
+
+# ─── Common Schemas ──────────────────────────────────────────
+components:
+  schemas:
+    Error:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code:    { type: string, example: "invalid_argument" }
+            message: { type: string, example: "user_id is required" }
+
+    CurrencyAmount:
+      type: object
+      properties:
+        currency: { type: string, enum: [coins, gems, boot] }
+        amount:   { type: integer, format: int64 }
+
+    UserProfile:
+      type: object
+      properties:
+        user_id:       { type: string }
+        display_name:  { type: string }
+        avatar_url:    { type: string }
+        currency:      { type: integer, format: int64 }
+        country:       { type: string }
+
+  securitySchemes:
+    AdminBearer:
+      type: http
+      scheme: bearer
+      description: Admin endpoints require ADMIN_BEARER_TOKEN
+
+    PlayerBearer:
+      type: http
+      scheme: bearer
+      description: |
+        Player endpoints require a JWT obtained from POST /v1/auth/guest (or a social login endpoint in Phase 2).
+        In dev mode the server also accepts X-Debug-User-Id header or ?user_id= query param as a fallback.
+
+# ─── Paths ───────────────────────────────────────────────────
+paths:
+
+  # Auth
+  /v1/auth/guest:
+    post:
+      summary: Guest login — create or resume a guest account
+      description: |
+        Idempotent: the same device_id always returns the same user_id and a fresh 30-day JWT.
+        Uses Settings.Secure.ANDROID_ID as device_id on Android.
+      tags: [Auth]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [device_id]
+              properties:
+                device_id: { type: string, example: "a1b2c3d4e5f6a7b8" }
+      responses:
+        '200':
+          description: JWT token and user ID
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  token:   { type: string, description: "30-day HMAC-SHA256 JWT" }
+                  user_id: { type: string, example: "guest_1a2b3c4d" }
+        '400':
+          description: device_id missing
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '503':
+          description: Database unavailable
+
+  /v1/auth/refresh:
+    post:
+      summary: Refresh JWT — extend expiry without re-logging in
+      tags: [Auth]
+      security:
+        - PlayerBearer: []
+      responses:
+        '200':
+          description: Fresh 30-day JWT
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  token:   { type: string }
+                  user_id: { type: string }
+        '401':
+          description: Invalid or expired token
+
+  # Health
+  /healthz:
+    get:
+      summary: Health check
+      tags: [Health]
+      responses:
+        '200':
+          description: Server is healthy
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:         { type: boolean }
+                  status:     { type: string }
+                  node_id:    { type: string }
+                  serverTime: { type: string, format: date-time }
+
+  /readyz:
+    get:
+      summary: Readiness check (includes DB status)
+      tags: [Health]
+      responses:
+        '200':
+          description: Server is ready
+
+  # Users
+  /v1/users:
+    post:
+      summary: Create or update user
+      tags: [Users]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [user_id]
+              properties:
+                user_id:      { type: string }
+                display_name: { type: string }
+                avatar_url:   { type: string }
+                country:      { type: string }
+                currency_code: { type: string }
+      responses:
+        '200':
+          description: User created or updated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UserProfile' }
+
+  /v1/users/{user_id}:
+    get:
+      summary: Get user profile
+      tags: [Users]
+      parameters:
+        - name: user_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: User profile
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UserProfile' }
+        '404':
+          description: User not found
+
+  # Match
+  /v1/match/join:
+    post:
+      summary: Join or create a table
+      tags: [Match]
+      security:
+        - PlayerBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [user_id, request_id]
+              properties:
+                user_id:    { type: string }
+                game_type:  { type: string, example: teen_patti }
+                stakes:     { type: integer, format: int64 }
+                buy_in:     { type: integer, format: int64 }
+                request_id: { type: string }
+      responses:
+        '200':
+          description: Joined table
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  table_id: { type: string }
+                  seat_index: { type: integer }
+
+  /v1/match/switch:
+    post:
+      summary: Switch to a different table
+      tags: [Match]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [user_id, request_id]
+              properties:
+                user_id:    { type: string }
+                request_id: { type: string }
+      responses:
+        '200':
+          description: Switched table
+
+  # Tables
+  /v1/tables:
+    get:
+      summary: List all active tables
+      tags: [Tables]
+      responses:
+        '200':
+          description: Table list
+
+  /v1/tables/{table_id}:
+    get:
+      summary: Get table state
+      tags: [Tables]
+      parameters:
+        - name: table_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Table state snapshot
+
+  /v1/tables/{table_id}/action:
+    post:
+      summary: Submit a game action
+      tags: [Tables]
+      parameters:
+        - name: table_id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [user_id, action, request_id]
+              properties:
+                user_id:    { type: string }
+                action:     { type: string, enum: [BLIND, CHAAL, PACK, SEE, SHOW, SIDESHOW] }
+                amount:     { type: integer, format: int64 }
+                hand_id:    { type: string }
+                client_seq: { type: integer, format: int64 }
+                request_id: { type: string }
+      responses:
+        '200':
+          description: Action accepted
+
+  /v1/tables/{table_id}/leave:
+    post:
+      summary: Leave a table
+      tags: [Tables]
+      parameters:
+        - name: table_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Left table
+
+  /v1/tables/{table_id}/sit-out:
+    post:
+      summary: Sit out (skip hands)
+      tags: [Tables]
+      parameters:
+        - name: table_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Sitting out
+
+  /v1/tables/{table_id}/sit-in:
+    post:
+      summary: Sit back in
+      tags: [Tables]
+      parameters:
+        - name: table_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Sitting in
+
+  /v1/tables/{table_id}/private-cards:
+    post:
+      summary: View own hole cards
+      tags: [Tables]
+      parameters:
+        - name: table_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Private cards revealed
+
+  # Wallet
+  /v1/wallet:
+    get:
+      summary: Get wallet balances
+      tags: [Wallet]
+      security:
+        - PlayerBearer: []
+      responses:
+        '200':
+          description: Wallet balances
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  balances:
+                    type: array
+                    items: { $ref: '#/components/schemas/CurrencyAmount' }
+
+  # Progression
+  /v1/progression:
+    get:
+      summary: Get player progression (XP + level)
+      tags: [Progression]
+      security:
+        - PlayerBearer: []
+      responses:
+        '200':
+          description: Player progression state
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user_id:        { type: string }
+                  level:          { type: integer }
+                  xp:             { type: integer, format: int64 }
+                  xp_to_next:     { type: integer, format: int64 }
+                  level_name:     { type: string }
+
+  # LiveOps
+  /v1/liveops/config:
+    get:
+      summary: Get client-side live config (progression levels, feature flags)
+      tags: [LiveOps]
+      responses:
+        '200':
+          description: Live config for client
+
+  # Economy — Streak
+  /v1/economy/streak:
+    get:
+      summary: Get daily streak state
+      tags: [Economy]
+      parameters:
+        - name: user_id
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Streak state with 7-day reward schedule
+
+  /v1/economy/streak/claim:
+    post:
+      summary: Claim today's streak reward
+      tags: [Economy]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [user_id, request_id]
+              properties:
+                user_id:          { type: string }
+                use_video_double: { type: boolean }
+                request_id:       { type: string }
+      responses:
+        '200':
+          description: Reward claimed
+        '409':
+          description: Already claimed today
+
+  # Economy — Piggy Bank
+  /v1/economy/piggybank:
+    get:
+      summary: Get piggy bank (gullak) state
+      tags: [Economy]
+      parameters:
+        - name: user_id
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Piggy bank state (tier, fill %, reward)
+
+  /v1/economy/piggybank/break:
+    post:
+      summary: Break piggy bank and collect reward
+      tags: [Economy]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [user_id, request_id]
+              properties:
+                user_id:    { type: string }
+                request_id: { type: string }
+      responses:
+        '200':
+          description: Piggy bank broken, reward granted
+
+  # Economy — Challenges
+  /v1/economy/challenges:
+    get:
+      summary: Get today's challenges and chest state
+      tags: [Economy]
+      parameters:
+        - name: user_id
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Challenges list with progress
+
+  /v1/economy/challenges/{id}/claim:
+    post:
+      summary: Claim completed challenge reward
+      tags: [Economy]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Challenge reward claimed
+
+  /v1/economy/challenges/chest/claim:
+    post:
+      summary: Claim daily chest (all challenges complete)
+      tags: [Economy]
+      responses:
+        '200':
+          description: Chest reward claimed
+
+  # Economy — Rush
+  /v1/economy/rush:
+    get:
+      summary: Get reward rush state and schedule
+      tags: [Economy]
+      parameters:
+        - name: user_id
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Rush state with multiplier schedule
+
+  /v1/economy/rush/watch:
+    post:
+      summary: Record video watch and collect rush reward
+      tags: [Economy]
+      responses:
+        '200':
+          description: Rush reward granted
+
+  # Economy — Welcome
+  /v1/economy/welcome/status:
+    get:
+      summary: Check available welcome bonuses
+      tags: [Economy]
+      parameters:
+        - name: user_id
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Welcome bonus status
+
+  /v1/economy/welcome/claim:
+    post:
+      summary: Claim welcome bonus
+      tags: [Economy]
+      responses:
+        '200':
+          description: Welcome bonus claimed
+
+  /v1/economy/welcome/fb-claim:
+    post:
+      summary: Claim Facebook login bonus
+      tags: [Economy]
+      responses:
+        '200':
+          description: Facebook bonus claimed
+
+  # Shop
+  /v1/shop/catalog:
+    get:
+      summary: Get persona-aware shop catalog
+      tags: [Shop]
+      parameters:
+        - name: user_id
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Shop catalog with tabs (chips, gold pass, gems)
+
+  /v1/shop/offers:
+    get:
+      summary: Get personalised active offers
+      tags: [Shop]
+      parameters:
+        - name: user_id
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Active offers for this player
+
+  /v1/shop/purchase:
+    post:
+      summary: Purchase a shop item
+      tags: [Shop]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [user_id, item_id, request_id]
+              properties:
+                user_id:       { type: string }
+                item_id:       { type: string }
+                request_id:    { type: string }
+                payment_token: { type: string }
+      responses:
+        '200':
+          description: Purchase completed
+
+  # Leaderboard
+  /v1/leaderboard/weekly:
+    get:
+      summary: Weekly leaderboard top 100
+      tags: [Leaderboard]
+      responses:
+        '200':
+          description: Leaderboard entries
+
+  /v1/leaderboard/my-rank:
+    get:
+      summary: Caller's rank and nearby players
+      tags: [Leaderboard]
+      parameters:
+        - name: user_id
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Rank and nearby players
+
+  # Profile
+  /v1/profile/{user_id}:
+    get:
+      summary: Get full user profile
+      tags: [Profile]
+      parameters:
+        - name: user_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Full profile with balances
+    put:
+      summary: Update display name or avatar
+      tags: [Profile]
+      parameters:
+        - name: user_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Profile updated
+
+  /v1/profile/{user_id}/stats:
+    get:
+      summary: Get gameplay stats
+      tags: [Profile]
+      parameters:
+        - name: user_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Gameplay statistics
+
+  # Persona
+  /v1/persona:
+    get:
+      summary: Get current persona and transition state
+      tags: [Persona]
+      parameters:
+        - name: user_id
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Persona details

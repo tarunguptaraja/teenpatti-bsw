@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">TeenPatti</string>
+    <!-- Replace with your real Play Games Services game services project id -->
+    <string name="game_services_project_id">10734008110</string>
+    <!-- Web OAuth 2.0 Client ID from Google Cloud Console → Credentials → "Teen Patti Server"
+         Format: 10734008110-xxxx...xxxx.apps.googleusercontent.com
+         Required for Play Games requestServerSideAccess() calls. -->
+    <string name="server_client_id">10734008110-76t9saajbjku31tbfq08vovl7fm77oa6.apps.googleusercontent.com</string>
+</resources>

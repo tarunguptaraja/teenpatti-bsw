@@ -1,0 +1,35 @@
+package com.apnagames.teenpatti.nav
+
+object Routes {
+    const val SPLASH = "splash"
+    const val LOGIN = "login"
+    const val HOME_HUB = "home_hub"
+    const val HOME_HUB_WITH_POPUP = "home_hub?popup={popup}"
+    const val ADMIN = "admin"
+    const val HOME = "home"
+    const val TABLE = "table"
+    const val TABLE_WITH_TIER = "table/{tier}/{difficulty}"
+    /** Auto-matchmaking: server picks the best tier, only difficulty is caller-supplied. */
+    const val TABLE_AUTO = "table/auto/{difficulty}"
+    /** Variation-aware auto-matchmaking: server picks best tier within the chosen variation. */
+    const val TABLE_AUTO_VARIATION = "table/auto/{variation}/{difficulty}"
+    const val LAST_RESULTS = "last_results"
+    const val SHOP = "shop"
+    const val DAILY_REWARD = "daily_reward"
+    const val STREAK = "streak"
+    const val GULLAK = "gullak"
+    const val MISSIONS = "missions"
+    const val LUCKY_CARDS = "lucky_cards"
+    const val LEADERBOARD = "leaderboard"
+    const val WALLET_TX = "wallet_tx"
+    const val PROFILE = "profile"
+    const val REFERRAL = "referral"
+    const val PERSONA = "persona"
+    const val INBOX = "inbox"
+    const val PRIVATE_TABLE_LOBBY = "private_table_lobby"
+    const val TABLE_PRIVATE = "table/private/{table_id}/{join_code}/{is_host}"
+    const val SOCIAL = "social"
+    const val SPIN_WHEEL = "spin_wheel"
+    const val FREE_CHIPS = "free_chips"
+    const val SLOTS = "slots"
+}
